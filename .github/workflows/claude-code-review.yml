@@ -114,6 +114,14 @@ jobs:
           # merge ref가 아니라 PR head를 받아야 RIGHT 라인 번호와 작업 트리가 일치한다
           ref: ${{ github.event.pull_request.head.sha || '' }}
 
+      - name: Snapshot review scripts
+        # 워크플로 파일과 같은 브랜치의 스크립트를 고정한다 (/review는 main, 자동 리뷰는 PR head).
+        # /review가 PR 브랜치로 체크아웃한 뒤에도 이 사본을 쓰므로, main 머지 전에 딴 브랜치에서도 동작하고
+        # PR 브랜치의 코드가 토큰과 함께 실행되지 않는다
+        run: |
+          cp -R .github/scripts "${RUNNER_TEMP}/review-scripts"
+          echo "SCRIPTS_DIR=${RUNNER_TEMP}/review-scripts" >> "$GITHUB_ENV"
+
       - name: Checkout target PR (issue_comment)
         if: github.event_name == 'issue_comment'
         env:
@@ -152,7 +160,9 @@ jobs:
             head -c 120000 .review-context/pr_diff.patch | sed '$d' > .review-context/pr_diff_trimmed.patch
             echo "truncated_note=⚠️ diff가 120KB를 넘어 잘렸습니다. 전체 변경 파일은 pr_meta.json의 files를 기준으로 삼고, diff에 없는 파일은 저장소에서 직접 읽어 확인하세요. 인라인 코멘트는 잘린 diff에 포함된 라인에만 다세요." >> "$GITHUB_OUTPUT"
           fi
-          echo "schema=$(jq -c . .github/scripts/review_schema.json | sed "s/'/\\\\u0027/g")" >> "$GITHUB_OUTPUT"
+          # echo 안의 치환은 실패해도 스텝이 계속되므로 먼저 변수로 받아 실패 시 바로 중단한다
+          SCHEMA=$(jq -c . "${SCRIPTS_DIR}/review_schema.json" | sed "s/'/\\\\u0027/g")
+          echo "schema=${SCHEMA}" >> "$GITHUB_OUTPUT"
 
       - name: Run Claude Code review
         id: claude
@@ -191,7 +201,7 @@ jobs:
             exit 1
           fi
           printf '%s' "${STRUCTURED_OUTPUT}" > .review-context/result.json
-          python3 .github/scripts/post_review.py .review-context "<!-- claude-walkthrough -->" "Opus 5.5 리뷰"
+          python3 "${SCRIPTS_DIR}/post_review.py" .review-context "<!-- claude-walkthrough -->" "Opus 5.5 리뷰"
 
       - name: Publish review page
         id: page
